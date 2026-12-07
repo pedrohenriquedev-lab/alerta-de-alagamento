@@ -562,7 +562,7 @@ app.get("/api/occurrences", async (req, res) => {
     const { data, error } = await supabase
       .from("occurrences")
       .select("*")
-      .order("dataRegistro", { ascending: false });
+      .order("created_at", { ascending: false });
 
     if (error) {
       console.error("Erro ao buscar ocorrências:", error);
@@ -573,7 +573,10 @@ app.get("/api/occurrences", async (req, res) => {
     }
 
     res.set("Cache-Control", "no-store");
-    res.json(data || []);
+    res.json((data || []).map(ocorrencia => ({
+      ...ocorrencia,
+      dataRegistro: ocorrencia.created_at
+    })));
 
   } catch (erro) {
     enviarErro(res, erro, 500);
@@ -625,8 +628,8 @@ app.post("/api/occurrences", async (req, res) => {
 
     if (
       typeof descricao !== "string" ||
-      descricao.length > 1000 ||
-      nome.length > 100 ||
+      descricao.length > 500 ||
+      nome.length > 70 ||
       cidade.length > 100 ||
       bairro.length > 100
     ) {
@@ -643,8 +646,6 @@ app.post("/api/occurrences", async (req, res) => {
       descricao: descricao.trim(),
       latitude: lat,
       longitude: lon,
-      estado: String(estado || "").trim(),
-      pais: String(pais || "").trim()
     };
 
     const { data, error } = await supabase
