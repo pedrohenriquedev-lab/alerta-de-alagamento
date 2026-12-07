@@ -17,11 +17,13 @@ const PORT = process.env.PORT || 3000;
 // ==========================================
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
-const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY;
+const SUPABASE_SECRET_KEY =
+  process.env.SUPABASE_SECRET_KEY ||
+  process.env.SUPABASE_ANON_KEY;
 
 if (!SUPABASE_URL || !SUPABASE_SECRET_KEY) {
   throw new Error(
-    "Configure SUPABASE_URL e SUPABASE_SECRET_KEY nas variáveis de ambiente."
+    "Configure SUPABASE_URL e SUPABASE_SECRET_KEY (ou SUPABASE_ANON_KEY) nas variáveis de ambiente."
   );
 }
 
@@ -198,6 +200,26 @@ async function requisicao(url, opcoes = {}) {
     );
   }
 
+  if (ultimoErro?.statusCode === 429) {
+    const erroLimite = new Error(
+      "O serviço recebeu muitas consultas. Aguarde um pouco e tente novamente."
+    );
+    erroLimite.statusCode = 429;
+    throw erroLimite;
+  }
+
+  if (
+    ultimoErro?.statusCode === 502 ||
+    ultimoErro?.statusCode === 503 ||
+    ultimoErro?.statusCode === 504
+  ) {
+    const erroIndisponivel = new Error(
+      "O serviço meteorológico está temporariamente indisponível. Tente novamente em alguns minutos."
+    );
+    erroIndisponivel.statusCode = ultimoErro.statusCode;
+    throw erroIndisponivel;
+  }
+
   if (mensagem.toLowerCase().includes("muitas consultas")) {
     throw new Error(
       "O serviço recebeu muitas consultas. Aguarde um pouco e tente novamente."
@@ -350,12 +372,44 @@ async function consultarClima(latitude, longitude) {
 // ROTA DE SAÚDE
 // ==========================================
 
-app.get("/api/health", (req, res) => {
-  res.json({
-    status: "online",
-    projeto: "Alerta de Alagamento",
-    banco: "Supabase conectado"
-  });
+app.get("/api/health", async (req, res) => {
+  try {
+    const { error } = await supabase
+      .from("occurrences")
+      .select("id")
+      .limit(1);
+
+    if (error) {
+      console.error("Diagnóstico Supabase:", {
+        code: error.code,
+        message: error.message,
+        details: error.details,
+        hint: error.hint
+      });
+
+      return res.status(503).json({
+        status: "degradado",
+        projeto: "Alerta de Alagamento",
+        banco: "erro",
+        codigo: error.code || null,
+        erro: error.message || "Falha ao consultar a tabela occurrences."
+      });
+    }
+
+    return res.json({
+      status: "online",
+      projeto: "Alerta de Alagamento",
+      banco: "conectado"
+    });
+  } catch (erro) {
+    console.error("Falha no diagnóstico Supabase:", erro);
+    return res.status(503).json({
+      status: "degradado",
+      projeto: "Alerta de Alagamento",
+      banco: "erro",
+      erro: erro.message || "Falha de conexão com Supabase."
+    });
+  }
 });
 
 // ==========================================
@@ -569,10 +623,16 @@ app.get("/api/occurrences", async (req, res) => {
       .order("created_at", { ascending: false });
 
     if (error) {
-      console.error("Erro ao buscar ocorrências:", error);
+      console.error("Erro ao buscar ocorrências no Supabase:", {
+        code: error.code,
+        message: error.message,
+        details: error.details,
+        hint: error.hint
+      });
 
       return res.status(500).json({
-        erro: "Não foi possível buscar os relatos comunitários."
+        erro: "Não foi possível buscar os relatos comunitários.",
+        codigo: error.code || null
       });
     }
 
