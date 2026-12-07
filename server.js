@@ -124,11 +124,13 @@ async function requisicao(url, opcoes = {}) {
           resposta.status === 503 ||
           resposta.status === 504
         ) {
-          throw new Error(
+          const erroExterno = new Error(
             resposta.status === 429
-              ? "O serviço recebeu muitas consultas."
+              ? "O serviço recebeu muitas consultas. Aguarde um pouco e tente novamente."
               : "O serviço externo está temporariamente indisponível."
           );
+          erroExterno.statusCode = resposta.status;
+          throw erroExterno;
         }
 
         throw new Error(
@@ -169,8 +171,7 @@ async function requisicao(url, opcoes = {}) {
         mensagem.includes("fetch failed") ||
         mensagem.includes("overloaded") ||
         mensagem.includes("sobrecarregado") ||
-        mensagem.includes("temporariamente indisponível") ||
-        mensagem.includes("muitas consultas");
+        mensagem.includes("temporariamente indisponível");
 
       if (!erroTemporario || tentativa === tentativas) {
         break;
@@ -252,8 +253,11 @@ function enviarErro(res, erro, statusPadrao = 502) {
 
   const mensagem = erro.message || "Não foi possível concluir a consulta.";
 
+  if (erro.statusCode === 429) {
+    return res.status(429).json({ erro: mensagem });
+  }
+
   if (
-    mensagem.includes("muitas consultas") ||
     mensagem.includes("temporariamente indisponível") ||
     mensagem.includes("sobrecarregado")
   ) {
@@ -562,7 +566,7 @@ app.get("/api/occurrences", async (req, res) => {
     const { data, error } = await supabase
       .from("occurrences")
       .select("*")
-      .order("dataRegistro", { ascending: false });
+      .order("created_at", { ascending: false });
 
     if (error) {
       console.error("Erro ao buscar ocorrências:", error);
@@ -573,7 +577,10 @@ app.get("/api/occurrences", async (req, res) => {
     }
 
     res.set("Cache-Control", "no-store");
-    res.json(data || []);
+    res.json((data || []).map(ocorrencia => ({
+      ...ocorrencia,
+      dataRegistro: ocorrencia.created_at
+    })));
 
   } catch (erro) {
     enviarErro(res, erro, 500);
@@ -625,8 +632,8 @@ app.post("/api/occurrences", async (req, res) => {
 
     if (
       typeof descricao !== "string" ||
-      descricao.length > 1000 ||
-      nome.length > 100 ||
+      descricao.length > 500 ||
+      nome.length > 70 ||
       cidade.length > 100 ||
       bairro.length > 100
     ) {
@@ -643,8 +650,6 @@ app.post("/api/occurrences", async (req, res) => {
       descricao: descricao.trim(),
       latitude: lat,
       longitude: lon,
-      estado: String(estado || "").trim(),
-      pais: String(pais || "").trim()
     };
 
     const { data, error } = await supabase

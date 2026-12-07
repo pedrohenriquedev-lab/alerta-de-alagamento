@@ -29,9 +29,11 @@ const alerta = document.getElementById("alerta");
 
 const toggleOcorrenciasBtn =
   document.getElementById("toggleOcorrenciasBtn");
+
 const cadastroForm = document.getElementById("cadastroForm");
 const cadastroMensagem = document.getElementById("cadastroMensagem");
 const listaRiscos = document.getElementById("listaRiscos");
+
 const botoesFiltro = document.querySelectorAll(".filter-btn");
 const darkModeToggle = document.getElementById("darkModeToggle");
 
@@ -52,17 +54,50 @@ let filtroAtual = "todos";
 let ocorrenciasVisiveis = false;
 let pontosDeRisco = [];
 
+// ==========================================
+// REQUISIÇÕES À API
+// ==========================================
+
+async function requisitarAPI(url, opcoes = {}) {
+  const resposta = await fetch(url, opcoes);
+
+  let dados;
+
+  try {
+    dados = await resposta.json();
+  } catch (_) {
+    throw new Error("O servidor retornou uma resposta inválida.");
+  }
+
+  if (!resposta.ok) {
+    throw new Error(
+      dados.erro || "Não foi possível concluir a solicitação."
+    );
+  }
+
+  return dados;
+}
+
+// ==========================================
+// CARREGAR OCORRÊNCIAS DO SUPABASE
+// ==========================================
+
 async function carregarOcorrencias() {
   try {
-    const resposta = await fetch("/api/occurrences");
-    const dados = await resposta.json();
-    if (!resposta.ok) throw new Error(dados.erro || "Falha ao carregar relatos.");
+    const dados = await requisitarAPI("/api/occurrences");
+
     pontosDeRisco = Array.isArray(dados) ? dados : [];
+
     renderizarPontos();
+    renderizarMarcadoresOcorrencias();
     atualizarAlerta();
   } catch (erro) {
     console.error("Erro ao carregar relatos comunitários:", erro);
-    if (listaRiscos) listaRiscos.innerHTML = "<p>Não foi possível carregar os relatos comunitários.</p>";
+
+    if (listaRiscos) {
+      listaRiscos.innerHTML =
+        "<p>Não foi possível carregar os relatos comunitários. Tente novamente.</p>";
+    }
   }
 }
 
@@ -121,9 +156,13 @@ function coordenadasValidas(ponto) {
 function estaDeDia(horario, timezone) {
   try {
     const horaLocal = new Intl.DateTimeFormat("pt-BR", {
-      hour: "2-digit", hourCycle: "h23", timeZone: timezone || "America/Recife"
+      hour: "2-digit",
+      hourCycle: "h23",
+      timeZone: timezone || "America/Recife"
     }).format(horario ? new Date(horario) : new Date());
+
     const hora = Number(horaLocal);
+
     return hora >= 6 && hora < 18;
   } catch (_) {
     const hora = new Date().getHours();
@@ -159,9 +198,7 @@ function obterOcorrenciasDaCidade() {
   const paisAtual = normalizarTexto(localAtual.pais);
 
   return pontosDeRisco.filter(ponto => {
-    if (
-      normalizarTexto(ponto.cidade) !== cidadeAtual
-    ) {
+    if (normalizarTexto(ponto.cidade) !== cidadeAtual) {
       return false;
     }
 
@@ -186,15 +223,53 @@ function obterOcorrenciasDaCidade() {
 }
 
 // ==========================================
+// ATUALIZAR DADOS DO CLIMA NA TELA
+// ==========================================
+
+function atualizarDadosClima(clima) {
+  temperatura.textContent =
+    clima.temperatura != null
+      ? `${clima.temperatura} °C`
+      : "--";
+
+  umidade.textContent =
+    clima.umidade != null
+      ? `${clima.umidade}%`
+      : "--";
+
+  vento.textContent =
+    clima.vento != null
+      ? `${clima.vento} km/h`
+      : "--";
+
+  precipitacao.textContent =
+    clima.precipitacao != null
+      ? `${clima.precipitacao} mm`
+      : "--";
+
+  chuva.textContent =
+    clima.chuva != null
+      ? `${clima.chuva} mm`
+      : "--";
+
+  pancadas.textContent =
+    clima.pancadas != null
+      ? `${clima.pancadas} mm`
+      : "--";
+}
+
+// ==========================================
 // MAPA
 // ==========================================
 
 function inicializarMapa(latitude = -8.05, longitude = -34.90) {
   if (typeof L === "undefined") {
     console.error("Leaflet não foi carregado.");
+
     if (mensagem) {
       mensagem.textContent = "Não foi possível carregar o mapa.";
     }
+
     return;
   }
 
@@ -250,17 +325,9 @@ async function buscarCidade(cidade) {
   mensagem.textContent = "Consultando dados meteorológicos...";
 
   try {
-    const resposta = await fetch(
+    const dados = await requisitarAPI(
       `/weather/${encodeURIComponent(cidade)}`
     );
-
-    const dados = await resposta.json();
-
-    if (!resposta.ok) {
-      throw new Error(
-        dados.erro || "Cidade não encontrada."
-      );
-    }
 
     if (
       !dados.clima ||
@@ -275,35 +342,7 @@ async function buscarCidade(cidade) {
 
     paisNome.textContent = dados.pais || "--";
 
-    temperatura.textContent =
-      dados.clima.temperatura != null
-        ? `${dados.clima.temperatura} °C`
-        : "--";
-
-    umidade.textContent =
-      dados.clima.umidade != null
-        ? `${dados.clima.umidade}%`
-        : "--";
-
-    vento.textContent =
-      dados.clima.vento != null
-        ? `${dados.clima.vento} km/h`
-        : "--";
-
-    precipitacao.textContent =
-      dados.clima.precipitacao != null
-        ? `${dados.clima.precipitacao} mm`
-        : "--";
-
-    chuva.textContent =
-      dados.clima.chuva != null
-        ? `${dados.clima.chuva} mm`
-        : "--";
-
-    pancadas.textContent =
-      dados.clima.pancadas != null
-        ? `${dados.clima.pancadas} mm`
-        : "--";
+    atualizarDadosClima(dados.clima);
 
     localAtual = {
       cidade: dados.cidade,
@@ -341,8 +380,7 @@ async function buscarCidade(cidade) {
     renderizarPontos();
     atualizarAlerta();
 
-    mensagem.textContent =
-      "Consulta realizada com sucesso.";
+    mensagem.textContent = "Consulta realizada com sucesso.";
 
     if (monitorStatus) {
       monitorStatus.textContent =
@@ -350,7 +388,6 @@ async function buscarCidade(cidade) {
     }
   } catch (erro) {
     console.error("Erro ao buscar cidade:", erro);
-
     mensagem.textContent =
       erro.message || "Não foi possível consultar a cidade.";
   } finally {
@@ -389,94 +426,46 @@ if (geoBtn) {
     mensagem.textContent = "Obtendo sua localização...";
 
     navigator.geolocation.getCurrentPosition(
-      async (posicao) => {
+      async posicao => {
         try {
           const latitude = posicao.coords.latitude;
           const longitude = posicao.coords.longitude;
 
           mensagem.textContent = "Identificando sua região...";
 
-          // Identifica a cidade pelas coordenadas do GPS
-          const respostaLocal = await fetch(
-            `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}&accept-language=pt-BR`
+          // Agora a consulta de endereço passa pelo servidor.
+          const dadosLocal = await requisitarAPI(
+            `/reverse-geocode?latitude=${latitude}&longitude=${longitude}`
           );
 
-          if (!respostaLocal.ok) {
-            throw new Error("Não foi possível identificar sua região.");
-          }
-
-          const dadosLocal = await respostaLocal.json();
-          const endereco = dadosLocal.address || {};
-
-          const cidade =
-            endereco.city ||
-            endereco.town ||
-            endereco.municipality ||
-            endereco.village ||
-            endereco.county;
+          const cidade = dadosLocal.nome;
 
           if (!cidade) {
             throw new Error("Não foi possível identificar sua cidade.");
           }
 
-          const estado = endereco.state || "";
-          const pais = endereco.country || "Brasil";
+          const estado = dadosLocal.estado || "";
+          const pais = dadosLocal.pais || "Brasil";
 
-          mensagem.textContent = "Consultando o clima da sua localização...";
+          mensagem.textContent =
+            "Consultando o clima da sua localização...";
 
-          // Consulta o clima nas coordenadas EXATAS do usuário
-          const respostaClima = await fetch(
+          const dadosClima = await requisitarAPI(
             `/weather-location?latitude=${latitude}&longitude=${longitude}`
           );
 
-          const dadosClima = await respostaClima.json();
-
-          if (!respostaClima.ok || !dadosClima.clima) {
-            throw new Error(
-              dadosClima.erro || "Não foi possível consultar o clima."
-            );
+          if (!dadosClima.clima) {
+            throw new Error("Não foi possível consultar o clima.");
           }
 
-          const clima = dadosClima.clima;
-
-          // Atualiza os dados exibidos
           cidadeNome.textContent = estado
             ? `${cidade} - ${estado}`
             : cidade;
 
           paisNome.textContent = pais;
 
-          temperatura.textContent =
-            clima.temperatura != null
-              ? `${clima.temperatura} °C`
-              : "--";
+          atualizarDadosClima(dadosClima.clima);
 
-          umidade.textContent =
-            clima.umidade != null
-              ? `${clima.umidade}%`
-              : "--";
-
-          vento.textContent =
-            clima.vento != null
-              ? `${clima.vento} km/h`
-              : "--";
-
-          precipitacao.textContent =
-            clima.precipitacao != null
-              ? `${clima.precipitacao} mm`
-              : "--";
-
-          chuva.textContent =
-            clima.chuva != null
-              ? `${clima.chuva} mm`
-              : "--";
-
-          pancadas.textContent =
-            clima.pancadas != null
-              ? `${clima.pancadas} mm`
-              : "--";
-
-          // Guarda a localização real do usuário
           localAtual = {
             cidade,
             estado,
@@ -485,11 +474,10 @@ if (geoBtn) {
             longitude
           };
 
-          climaAtual = clima;
+          climaAtual = dadosClima.clima;
 
           resultado.classList.remove("hidden");
 
-          // Centraliza o mapa na localização real
           inicializarMapa(latitude, longitude);
 
           if (mapa) {
@@ -512,19 +500,17 @@ if (geoBtn) {
             monitorStatus.textContent =
               "Sua localização atual está sendo monitorada.";
           }
-
         } catch (erro) {
           console.error("Erro ao obter localização:", erro);
 
           mensagem.textContent =
             erro.message || "Não foi possível obter sua localização.";
-
         } finally {
           geoBtn.disabled = false;
         }
       },
 
-      (erro) => {
+      erro => {
         console.error("Erro de GPS:", erro);
 
         const mensagens = {
@@ -547,6 +533,7 @@ if (geoBtn) {
     );
   });
 }
+
 // ==========================================
 // MONITORAR BAIRRO OU LOCALIDADE
 // ==========================================
@@ -555,14 +542,12 @@ async function monitorarLocal() {
   const bairro = bairroInput.value.trim();
 
   if (!bairro) {
-    monitorStatus.textContent =
-      "Digite um bairro ou localidade.";
+    monitorStatus.textContent = "Digite um bairro ou localidade.";
     return;
   }
 
   if (!localAtual) {
-    monitorStatus.textContent =
-      "Primeiro consulte uma cidade.";
+    monitorStatus.textContent = "Primeiro consulte uma cidade.";
     return;
   }
 
@@ -570,17 +555,9 @@ async function monitorarLocal() {
   monitorStatus.textContent = "Localizando região...";
 
   try {
-    const respostaLocal = await fetch(
+    const dadosLocal = await requisitarAPI(
       `/geocode/${encodeURIComponent(bairro)}?cidade=${encodeURIComponent(localAtual.cidade)}`
     );
-
-    const dadosLocal = await respostaLocal.json();
-
-    if (!respostaLocal.ok) {
-      throw new Error(
-        dadosLocal.erro || "Local não encontrado."
-      );
-    }
 
     const latitude = Number(dadosLocal.latitude);
     const longitude = Number(dadosLocal.longitude);
@@ -595,21 +572,18 @@ async function monitorarLocal() {
     monitorStatus.textContent =
       "Consultando condições meteorológicas...";
 
-    const respostaClima = await fetch(
+    const dadosClima = await requisitarAPI(
       `/weather-location?latitude=${latitude}&longitude=${longitude}`
     );
 
-    const dadosClima = await respostaClima.json();
-
-    if (!respostaClima.ok) {
-      throw new Error(
-        dadosClima.erro || "Não foi possível consultar o clima."
-      );
+    if (!dadosClima.clima) {
+      throw new Error("Não foi possível consultar o clima.");
     }
 
     localAtual.bairro = bairro;
     localAtual.latitude = latitude;
     localAtual.longitude = longitude;
+
     climaAtual = dadosClima.clima;
 
     if (mapa) {
@@ -635,9 +609,18 @@ async function monitorarLocal() {
 
     const estaChovendo = chuvaFoiRegistrada(climaAtual);
     const horario = escaparHTML(dadosClima.horario || "--");
-    const dia = estaDeDia(dadosClima.horario, dadosClima.timezone);
-    const iconeClima = estaChovendo ? "🌧️" : (dia ? "☀️" : "🌙");
-    const textoClima = estaChovendo ? "Chuva detectada no local" : "Sem chuva registrada no momento";
+    const dia = estaDeDia(
+      dadosClima.horario,
+      dadosClima.timezone
+    );
+
+    const iconeClima = estaChovendo
+      ? "🌧️"
+      : (dia ? "☀️" : "🌙");
+
+    const textoClima = estaChovendo
+      ? "Chuva detectada no local"
+      : "Sem chuva registrada no momento";
 
     monitorStatus.innerHTML = `
       <strong>${iconeClima} ${textoClima}</strong>
@@ -707,6 +690,7 @@ function ocorrenciaEhRecente(ponto) {
   if (!Number.isFinite(dataRegistro)) return false;
 
   const diferenca = Date.now() - dataRegistro;
+
   const limite =
     HORAS_OCORRENCIA_ATUAL * 60 * 60 * 1000;
 
@@ -758,11 +742,13 @@ function atualizarAlerta() {
 
   if (!chuvaDisponivel) {
     alerta.className = "alert-box alert-atencao";
+
     alerta.innerHTML = `
       <strong>⚠️ Dados meteorológicos indisponíveis</strong>
       <p>Não foi possível avaliar as condições de chuva deste local.</p>
       <small>Tente consultar o clima novamente.</small>
     `;
+
     return;
   }
 
@@ -774,10 +760,12 @@ function atualizarAlerta() {
     !Number.isFinite(valorPrecipitacao)
   ) {
     alerta.className = "alert-box alert-atencao";
+
     alerta.innerHTML = `
       <strong>⚠️ Não foi possível avaliar o risco</strong>
       <p>A API retornou valores meteorológicos inválidos.</p>
     `;
+
     return;
   }
 
@@ -799,55 +787,66 @@ function atualizarAlerta() {
 
   if (chuvaAtual && ocorrenciaAlta) {
     alerta.classList.add("alert-alto");
+
     alerta.innerHTML = `
       <strong>🔴 Atenção: risco elevado de alagamento</strong>
       <p>Há chuva registrada e uma ocorrência comunitária recente de nível alto em até ${DISTANCIA_MAXIMA_KM} km.</p>
       <small>Relatos comunitários não confirmam, por si só, um alagamento atual. Acompanhe os avisos oficiais.</small>
     `;
+
     return;
   }
 
   if (chuvaAtual && ocorrenciaMedia) {
     alerta.classList.add("alert-elevado");
+
     alerta.innerHTML = `
       <strong>🟠 Atenção redobrada</strong>
       <p>Há chuva registrada e uma ocorrência comunitária recente de nível médio nas proximidades.</p>
       <small>Evite áreas alagadas e acompanhe os avisos oficiais.</small>
     `;
+
     return;
   }
 
   if (chuvaAtual) {
     alerta.classList.add("alert-atencao");
+
     alerta.innerHTML = `
       <strong>🟡 Atenção: chuva detectada</strong>
       <p>Há chuva registrada, mas não foram encontradas ocorrências comunitárias recentes próximas.</p>
       <small>A ausência de relatos não garante ausência de risco.</small>
     `;
+
     return;
   }
 
   if (ocorrenciaAlta) {
     alerta.classList.add("alert-atencao");
+
     alerta.innerHTML = `
       <strong>⚠️ Ocorrência recente nas proximidades</strong>
       <p>Há um relato comunitário recente de nível alto em até ${DISTANCIA_MAXIMA_KM} km, embora não exista chuva registrada neste momento.</p>
       <small>O relato não confirma risco atual. Verifique as condições locais.</small>
     `;
+
     return;
   }
 
   if (ocorrenciaMedia) {
     alerta.classList.add("alert-atencao");
+
     alerta.innerHTML = `
       <strong>🟡 Atenção: relato recente na região</strong>
       <p>Foi encontrada uma ocorrência comunitária recente de nível médio nas proximidades.</p>
       <small>Verifique as condições locais e acompanhe os avisos oficiais.</small>
     `;
+
     return;
   }
 
   alerta.classList.add("alert-normal");
+
   alerta.innerHTML = `
     <strong>🟢 Sem sinais atuais de alerta</strong>
     <p>Não há chuva registrada nem ocorrências comunitárias recentes próximas do local monitorado.</p>
@@ -870,6 +869,7 @@ function criarIconeOcorrencia(nivel) {
 
   return L.divIcon({
     className: "ocorrencia-marker",
+
     html: `
       <div style="
         width: 18px;
@@ -880,6 +880,7 @@ function criarIconeOcorrencia(nivel) {
         box-shadow: 0 2px 6px rgba(0,0,0,0.35);
       "></div>
     `,
+
     iconSize: [18, 18],
     iconAnchor: [9, 9]
   });
@@ -936,7 +937,9 @@ function renderizarMarcadoresOcorrencias() {
         Number(ponto.latitude),
         Number(ponto.longitude)
       ],
-      { icon: criarIconeOcorrencia(ponto.nivel) }
+      {
+        icon: criarIconeOcorrencia(ponto.nivel)
+      }
     )
       .addTo(mapa)
       .bindPopup(criarPopupOcorrencia(ponto));
@@ -985,6 +988,7 @@ function renderizarPontos() {
   if (ocorrenciasCidade.length === 0) {
     listaRiscos.innerHTML =
       "<p>Nenhuma ocorrência registrada para esta cidade.</p>";
+
     return;
   }
 
@@ -1010,7 +1014,7 @@ function renderizarPontos() {
 }
 
 // ==========================================
-// REGISTRAR OCORRÊNCIA
+// REGISTRAR OCORRÊNCIA NO SUPABASE
 // ==========================================
 
 if (cadastroForm) {
@@ -1028,29 +1032,29 @@ if (cadastroForm) {
     if (!nome || !cidade || !bairro || !nivel) {
       cadastroMensagem.textContent =
         "Preencha o nome, a cidade, o bairro e o nível de risco.";
+
       return;
     }
 
     if (!["Alto", "Médio", "Baixo"].includes(nivel)) {
       cadastroMensagem.textContent =
         "Selecione um nível de risco válido.";
+
       return;
     }
 
     cadastroMensagem.textContent = "Localizando ocorrência...";
 
+    const botaoEnviar = cadastroForm.querySelector(
+      'button[type="submit"]'
+    );
+
+    if (botaoEnviar) botaoEnviar.disabled = true;
+
     try {
-      const resposta = await fetch(
+      const local = await requisitarAPI(
         `/geocode/${encodeURIComponent(bairro)}?cidade=${encodeURIComponent(cidade)}`
       );
-
-      const local = await resposta.json();
-
-      if (!resposta.ok) {
-        throw new Error(
-          local.erro || "Não foi possível localizar o bairro."
-        );
-      }
 
       const latitude = Number(local.latitude);
       const longitude = Number(local.longitude);
@@ -1059,11 +1063,16 @@ if (cadastroForm) {
         !Number.isFinite(latitude) ||
         !Number.isFinite(longitude)
       ) {
-        throw new Error("A localização retornou coordenadas inválidas.");
+        throw new Error(
+          "A localização retornou coordenadas inválidas."
+        );
       }
 
+      const cidadeCorresponde =
+        localAtual &&
+        normalizarTexto(cidade) === normalizarTexto(localAtual.cidade);
+
       const novoPonto = {
-        id: Date.now(),
         nome,
         cidade,
         bairro,
@@ -1071,25 +1080,25 @@ if (cadastroForm) {
         descricao,
         latitude,
         longitude,
-        dataRegistro: new Date().toISOString()
+        estado: cidadeCorresponde
+          ? localAtual.estado
+          : "",
+        pais: cidadeCorresponde
+          ? localAtual.pais
+          : "Brasil"
       };
 
-      const cidadeCorresponde =
-        localAtual &&
-        normalizarTexto(cidade) === normalizarTexto(localAtual.cidade);
+      cadastroMensagem.textContent =
+        "Enviando relato para a comunidade...";
 
-      if (cidadeCorresponde) {
-        novoPonto.estado = localAtual.estado;
-        novoPonto.pais = localAtual.pais;
-      }
-
-      const envio = await fetch("/api/occurrences", {
+      await requisitarAPI("/api/occurrences", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json"
+        },
         body: JSON.stringify(novoPonto)
       });
-      const resultadoEnvio = await envio.json();
-      if (!envio.ok) throw new Error(resultadoEnvio.erro || "Não foi possível publicar o relato.");
+
       await carregarOcorrencias();
 
       if (cidadeCorresponde && ocorrenciasVisiveis) {
@@ -1102,12 +1111,14 @@ if (cadastroForm) {
       cadastroForm.reset();
 
       cadastroMensagem.textContent =
-        "Relato enviado à comunidade com sucesso.";
+        "Relato enviado à comunidade com sucesso!";
     } catch (erro) {
       console.error("Erro ao registrar ocorrência:", erro);
 
       cadastroMensagem.textContent =
         erro.message || "Não foi possível registrar a ocorrência.";
+    } finally {
+      if (botaoEnviar) botaoEnviar.disabled = false;
     }
   });
 }
@@ -1137,10 +1148,16 @@ botoesFiltro.forEach(botao => {
 function aplicarModoEscuro(ativado) {
   if (ativado) {
     document.body.dataset.theme = "dark";
-    if (darkModeToggle) darkModeToggle.textContent = "☀️";
+
+    if (darkModeToggle) {
+      darkModeToggle.textContent = "☀️";
+    }
   } else {
     document.body.removeAttribute("data-theme");
-    if (darkModeToggle) darkModeToggle.textContent = "🌙";
+
+    if (darkModeToggle) {
+      darkModeToggle.textContent = "🌙";
+    }
   }
 }
 
@@ -1168,6 +1185,4 @@ if (darkModeToggle) {
 
 atualizarBotaoOcorrencias();
 renderizarPontos();
-
-// Busca os relatos compartilhados assim que a interface termina de iniciar.
 carregarOcorrencias();
