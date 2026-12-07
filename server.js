@@ -4,8 +4,15 @@
 const express = require("express");
 const cors = require("cors");
 const dns = require("node:dns");
+const fs = require("node:fs");
 const path = require("node:path");
 const { createClient } = require("@supabase/supabase-js");
+
+// Carrega .env localmente quando existir. No Render, as variáveis vêm do painel.
+const arquivoEnv = path.join(__dirname, ".env");
+if (typeof process.loadEnvFile === "function" && fs.existsSync(arquivoEnv)) {
+  process.loadEnvFile(arquivoEnv);
+}
 
 dns.setDefaultResultOrder("ipv4first");
 
@@ -21,16 +28,16 @@ const SUPABASE_SECRET_KEY =
   process.env.SUPABASE_SECRET_KEY ||
   process.env.SUPABASE_ANON_KEY;
 
-if (!SUPABASE_URL || !SUPABASE_SECRET_KEY) {
-  throw new Error(
-    "Configure SUPABASE_URL e SUPABASE_SECRET_KEY (ou SUPABASE_ANON_KEY) nas variáveis de ambiente."
+const supabase =
+  SUPABASE_URL && SUPABASE_SECRET_KEY
+    ? createClient(SUPABASE_URL, SUPABASE_SECRET_KEY)
+    : null;
+
+if (!supabase) {
+  console.error(
+    "Supabase não configurado. Defina SUPABASE_URL e SUPABASE_SECRET_KEY (ou SUPABASE_ANON_KEY) no ambiente do serviço."
   );
 }
-
-const supabase = createClient(
-  SUPABASE_URL,
-  SUPABASE_SECRET_KEY
-);
 
 app.use(cors());
 app.use(express.json({ limit: "20kb" }));
@@ -412,6 +419,18 @@ async function consultarClima(latitude, longitude) {
 
 app.get("/api/health", async (req, res) => {
   try {
+    if (!supabase) {
+      return res.status(503).json({
+        status: "degradado",
+        projeto: "Alerta de Alagamento",
+        banco: "não configurado",
+        variaveisAusentes: [
+          ...(!SUPABASE_URL ? ["SUPABASE_URL"] : []),
+          ...(!SUPABASE_SECRET_KEY ? ["SUPABASE_SECRET_KEY ou SUPABASE_ANON_KEY"] : [])
+        ]
+      });
+    }
+
     const { error } = await supabase
       .from("occurrences")
       .select("id")
@@ -655,6 +674,10 @@ app.get("/geocode/:bairro", async (req, res) => {
 
 app.get("/api/occurrences", async (req, res) => {
   try {
+    if (!supabase) {
+      return res.status(503).json({ erro: "Banco de dados não configurado no servidor." });
+    }
+
     const { data, error } = await supabase
       .from("occurrences")
       .select("*")
@@ -691,6 +714,10 @@ app.get("/api/occurrences", async (req, res) => {
 
 app.post("/api/occurrences", async (req, res) => {
   try {
+    if (!supabase) {
+      return res.status(503).json({ erro: "Banco de dados não configurado no servidor." });
+    }
+
     const {
       nome,
       cidade,
