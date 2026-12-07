@@ -74,8 +74,12 @@ function salvarCache(chave, valor, duracaoMs) {
   });
 }
 
-const CACHE_CLIMA = 5 * 60 * 1000;
+const CACHE_CLIMA = 15 * 60 * 1000;
 const CACHE_GEOCODIFICACAO = 24 * 60 * 60 * 1000;
+const CACHE_CLIMA_ANTIGO = 12 * 60 * 60 * 1000;
+const cacheClimaAntigo = new Map();
+const consultasClimaEmAndamento = new Map();
+let openMeteoBloqueadoAte = 0;
 
 // ==========================================
 // CONTROLE DE CONSULTAS AO NOMINATIM
@@ -392,25 +396,130 @@ function formatarClima(atual) {
   };
 }
 
-async function consultarClima(latitude, longitude) {
-  const chave = `clima:${latitude.toFixed(3)}:${longitude.toFixed(3)}`;
+async function consultarClimaCompleto(latitude, longitude) {
+  const chave = `clima-completo:${latitude.toFixed(3)}:${longitude.toFixed(3)}`;
   const armazenado = obterCache(chave);
 
   if (armazenado) return armazenado;
 
-  const dados = await requisicao(
-    montarUrlClima(latitude, longitude)
-  );
-
-  if (!dados.current) {
-    throw new Error("Dados meteorológicos indisponíveis.");
+  // Evita que várias requisições simultâneas consultem os provedores repetidamente.
+  if (consultasClimaEmAndamento.has(chave)) {
+    return consultasClimaEmAndamento.get(chave);
   }
 
-  const clima = formatarClima(dados.current);
+  const consulta = (async () => {
+    const antigo = cacheClimaAntigo.get(chave)?.valor;
+    let erroOpenMeteo = null;
 
-  salvarCache(chave, clima, CACHE_CLIMA);
+    // Open-Meteo é o provedor principal. Após um 429, respeitamos uma pausa
+    // para não insistir em chamadas que já sabemos que serão recusadas.
+    if (Date.now() >= openMeteoBloqueadoAte) {
+      try {
+        const dados = await requisicao(montarUrlClima(latitude, longitude));
 
-  return clima;
+        if (!dados.current) {
+          throw new Error("Dados meteorológicos indisponíveis.");
+        }
+
+        const resultado = {
+          horario: dados.current.time || new Date().toISOString(),
+          timezone: dados.timezone || "auto",
+          clima: formatarClima(dados.current),
+          fonte: "Open-Meteo",
+          desatualizado: false
+        };
+
+        salvarCache(chave, resultado, CACHE_CLIMA);
+        cacheClimaAntigo.set(chave, {
+          valor: resultado,
+          expiraEm: Date.now() + CACHE_CLIMA_ANTIGO
+        });
+
+        return resultado;
+      } catch (erro) {
+        erroOpenMeteo = erro;
+
+        if (erro.statusCode === 429) {
+          openMeteoBloqueadoAte = Date.now() + 20 * 60 * 1000;
+          console.warn("Open-Meteo limitou as consultas. Ativando provedor meteorológico alternativo por 20 minutos.");
+        } else {
+          console.warn("Open-Meteo indisponível; tentando provedor alternativo:", erro.message);
+        }
+      }
+    }
+
+    // Provedor alternativo gratuito, sem chave, para manter a consulta disponível.
+    try {
+      const urlAlternativa =
+        "https://api.met.no/weatherapi/locationforecast/2.0/compact" +
+        `?lat=${latitude}&lon=${longitude}`;
+
+      const previsao = await requisicao(urlAlternativa, {
+        headers: {
+          "User-Agent": "AlertaDeAlagamento/1.0 (https://github.com/pedrohenriquedev-lab/alerta-de-alagamento)",
+          "Accept": "application/json"
+        }
+      });
+
+      const instante = previsao.properties?.timeseries?.[0];
+
+      if (!instante?.data?.instant?.details) {
+        throw new Error("O provedor alternativo não retornou dados meteorológicos.");
+      }
+
+      const detalhes = instante.data.instant.details;
+      const chuva =
+        instante.data.next_1_hours?.details?.precipitation_amount ??
+        instante.data.next_6_hours?.details?.precipitation_amount ??
+        null;
+
+      const resultado = {
+        horario: instante.time || new Date().toISOString(),
+        timezone: "UTC",
+        clima: {
+          temperatura: detalhes.air_temperature ?? null,
+          umidade: detalhes.relative_humidity ?? null,
+          vento: detalhes.wind_speed ?? null,
+          precipitacao: chuva,
+          chuva,
+          pancadas: null
+        },
+        fonte: "MET Norway",
+        desatualizado: false
+      };
+
+      salvarCache(chave, resultado, CACHE_CLIMA);
+      cacheClimaAntigo.set(chave, {
+        valor: resultado,
+        expiraEm: Date.now() + CACHE_CLIMA_ANTIGO
+      });
+
+      return resultado;
+    } catch (erroAlternativo) {
+      console.error("Falha no provedor meteorológico alternativo:", erroAlternativo.message);
+
+      if (antigo && Date.now() < (cacheClimaAntigo.get(chave)?.expiraEm || 0)) {
+        console.warn("Usando o último dado meteorológico válido em cache.");
+        return { ...antigo, desatualizado: true };
+      }
+
+      if (erroOpenMeteo) throw erroOpenMeteo;
+      throw erroAlternativo;
+    }
+  })();
+
+  consultasClimaEmAndamento.set(chave, consulta);
+
+  try {
+    return await consulta;
+  } finally {
+    consultasClimaEmAndamento.delete(chave);
+  }
+}
+
+async function consultarClima(latitude, longitude) {
+  const resultado = await consultarClimaCompleto(latitude, longitude);
+  return resultado.clima;
 }
 
 // ==========================================
@@ -490,7 +599,7 @@ app.get("/weather/:cidade", async (req, res) => {
       Number(local.longitude)
     );
 
-    res.set("Cache-Control", "no-store");
+    res.set("Cache-Control", "public, max-age=300, stale-while-revalidate=900");
 
     res.json({
       cidade: local.name,
@@ -524,29 +633,18 @@ app.get("/weather-location", async (req, res) => {
       });
     }
 
-    const chave =
-      `clima-completo:${latitude.toFixed(3)}:${longitude.toFixed(3)}`;
+    const dados = await consultarClimaCompleto(latitude, longitude);
 
-    let dados = obterCache(chave);
-
-    if (!dados) {
-      dados = await requisicao(
-        montarUrlClima(latitude, longitude)
-      );
-
-      if (!dados.current) {
-        throw new Error("Dados meteorológicos indisponíveis.");
-      }
-
-      salvarCache(chave, dados, CACHE_CLIMA);
-    }
+    res.set("Cache-Control", "public, max-age=300, stale-while-revalidate=900");
 
     res.json({
       latitude,
       longitude,
-      horario: dados.current.time,
+      horario: dados.horario,
       timezone: dados.timezone,
-      clima: formatarClima(dados.current)
+      clima: dados.clima,
+      fonte: dados.fonte,
+      desatualizado: dados.desatualizado
     });
 
   } catch (erro) {
@@ -681,7 +779,7 @@ app.get("/api/occurrences", async (req, res) => {
     const { data, error } = await supabase
       .from("occurrences")
       .select("*")
-      .order("created_at", { ascending: false });
+      .order("dataRegistro", { ascending: false });
 
     if (error) {
       console.error("Erro ao buscar ocorrências no Supabase:", {
@@ -700,7 +798,7 @@ app.get("/api/occurrences", async (req, res) => {
     res.set("Cache-Control", "no-store");
     res.json((data || []).map(ocorrencia => ({
       ...ocorrencia,
-      dataRegistro: ocorrencia.created_at
+      dataRegistro: ocorrencia.dataRegistro
     })));
 
   } catch (erro) {
@@ -775,6 +873,8 @@ app.post("/api/occurrences", async (req, res) => {
       descricao: descricao.trim(),
       latitude: lat,
       longitude: lon,
+      estado: typeof estado === "string" ? estado.trim() : null,
+      pais: typeof pais === "string" ? pais.trim() : "Brasil"
     };
 
     const { data, error } = await supabase
