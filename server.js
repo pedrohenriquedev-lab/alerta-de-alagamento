@@ -124,11 +124,13 @@ async function requisicao(url, opcoes = {}) {
           resposta.status === 503 ||
           resposta.status === 504
         ) {
-          throw new Error(
+          const erroExterno = new Error(
             resposta.status === 429
-              ? "O serviço recebeu muitas consultas."
+              ? "O serviço recebeu muitas consultas. Aguarde um pouco e tente novamente."
               : "O serviço externo está temporariamente indisponível."
           );
+          erroExterno.statusCode = resposta.status;
+          throw erroExterno;
         }
 
         throw new Error(
@@ -169,8 +171,7 @@ async function requisicao(url, opcoes = {}) {
         mensagem.includes("fetch failed") ||
         mensagem.includes("overloaded") ||
         mensagem.includes("sobrecarregado") ||
-        mensagem.includes("temporariamente indisponível") ||
-        mensagem.includes("muitas consultas");
+        mensagem.includes("temporariamente indisponível");
 
       if (!erroTemporario || tentativa === tentativas) {
         break;
@@ -252,8 +253,11 @@ function enviarErro(res, erro, statusPadrao = 502) {
 
   const mensagem = erro.message || "Não foi possível concluir a consulta.";
 
+  if (erro.statusCode === 429) {
+    return res.status(429).json({ erro: mensagem });
+  }
+
   if (
-    mensagem.includes("muitas consultas") ||
     mensagem.includes("temporariamente indisponível") ||
     mensagem.includes("sobrecarregado")
   ) {
