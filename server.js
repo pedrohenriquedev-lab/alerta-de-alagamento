@@ -308,13 +308,51 @@ async function buscarLocal(cidade) {
     `?name=${encodeURIComponent(cidade)}` +
     "&count=10&language=pt&format=json";
 
-  const dados = await requisicao(url);
+  let local;
 
-  if (!dados.results || dados.results.length === 0) {
-    throw new Error("Cidade não encontrada.");
+  try {
+    const dados = await requisicao(url);
+
+    if (!dados.results || dados.results.length === 0) {
+      throw new Error("Cidade não encontrada.");
+    }
+
+    local = dados.results[0];
+  } catch (erro) {
+    if (erro.message === "Cidade não encontrada.") {
+      throw erro;
+    }
+
+    // Alternativa quando a API de geocodificação do Open-Meteo limita consultas.
+    console.warn("Geocodificação Open-Meteo indisponível; usando Nominatim:", erro.message);
+
+    const urlAlternativa =
+      "https://nominatim.openstreetmap.org/search" +
+      `?q=${encodeURIComponent(cidade)}` +
+      "&format=jsonv2&limit=1&addressdetails=1";
+
+    const resultados = await consultarNominatim(urlAlternativa);
+
+    if (!Array.isArray(resultados) || resultados.length === 0) {
+      throw new Error("Cidade não encontrada nos serviços de localização.");
+    }
+
+    const resultado = resultados[0];
+    const endereco = resultado.address || {};
+
+    local = {
+      name:
+        endereco.city ||
+        endereco.town ||
+        endereco.municipality ||
+        endereco.village ||
+        cidade,
+      admin1: endereco.state || "",
+      country: endereco.country || "",
+      latitude: Number(resultado.lat),
+      longitude: Number(resultado.lon)
+    };
   }
-
-  const local = dados.results[0];
 
   salvarCache(chave, local, CACHE_GEOCODIFICACAO);
 
